@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}[hidden]{display:none!important}</style>
+<title>Secret Santa Wheel</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&family=Nunito+Sans:wght@400;700&display=swap">
+<style>
+/* one narrow column: tabs, then one task at a time */
+:root{--bg:#eef5f1;--card:#fff;--fg:#142a22;--mute:#52685f;--line:#cbdcd3;--red:#b8233b;--green:#17664a;--gold:#f2c14e;--on:#fff;
+--head:"Baloo 2",system-ui,sans-serif;--body:"Nunito Sans",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e1c17;--card:#172b23;--fg:#eaf4ee;--mute:#9fb8ac;--line:#2f4a3f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0e1c17;--card:#172b23;--fg:#eaf4ee;--mute:#9fb8ac;--line:#2f4a3f;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font:16px/1.5 var(--body)}
+main{max-width:460px;margin:auto;padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font:800 2rem/1.15 var(--head);margin:0 0 14px;text-align:center}
+h2{font:600 1.25rem var(--head);margin:0}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px}
+section,.stack{display:flex;flex-direction:column;gap:12px;min-width:0}
+p{margin:0}.mute{color:var(--mute);font-size:.9rem}
+button{font:700 1rem var(--body);padding:12px 16px;border-radius:10px;border:2px solid var(--green);background:var(--green);color:var(--on);cursor:pointer}
+button.alt{background:transparent;color:var(--fg);border-color:var(--line)}
+nav button[aria-pressed="true"]{background:var(--green);border-color:var(--green);color:var(--on)}
+button.big{background:var(--red);border-color:var(--red);font-size:1.2rem}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+label{font-weight:700;display:flex;flex-direction:column;gap:6px}
+input,textarea{font:16px var(--body);width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:2px solid var(--line);background:var(--card);color:var(--fg)}
+.wheel{position:relative;width:100%;max-width:360px;margin:auto}
+.wheel canvas{width:100%;display:block}
+.pin{position:absolute;left:50%;top:-4px;margin-left:-14px;border:14px solid transparent;border-top:28px solid var(--gold);border-bottom:0;filter:drop-shadow(0 2px 2px #0006);z-index:1}
+#result{background:var(--red);color:var(--on);border-radius:14px;padding:18px;text-align:center}
+#result strong{display:block;font:800 2rem/1.2 var(--head);overflow-wrap:anywhere}
+.row{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.row b{min-width:0;overflow-wrap:anywhere}
+.err{color:var(--red);font-weight:700;background:var(--card);padding:10px;border-radius:10px}
+</style>
+<main>
+<h1>Secret Santa Wheel</h1>
+<nav><button class="alt" id="tabP">I have a code</button><button class="alt" id="tabO">I'm organising</button></nav>
+
+<section id="play">
+ <div class="stack" id="enter">
+  <label>Paste your secret code<textarea id="code" rows="4" placeholder="SS-..."></textarea></label>
+  <button id="open">Open my wheel</button>
+  <p class="err" id="perr" hidden></p>
+  <p class="mute">Your organiser sends you this code. You can paste the whole message. Your code is private, so don't share it or your result.</p>
+ </div>
+ <div class="stack" id="game" hidden>
+  <h2 id="hello"></h2><p class="mute" id="note"></p>
+  <div class="wheel"><div class="pin"></div><canvas id="cv" width="720" height="720" aria-label="Spin wheel"></canvas></div>
+  <button class="big" id="spin">Spin the wheel</button>
+  <div id="result" role="status" hidden>You are Secret Santa for<strong id="who"></strong>Keep it secret! 🤫</div>
+  <button class="alt" id="back">Close and hide</button>
+ </div>
+</section>
+
+<section id="org" hidden>
+ <label>Participant names, one per line<textarea id="names" rows="8" placeholder="Priya&#10;Rahul&#10;Sneha"></textarea></label>
+ <label>Note for everyone (optional)<input id="msg" maxlength="120" placeholder="Budget ₹500, exchange on 24 Dec"></label>
+ <label>Link to this page<input id="link" inputmode="url" placeholder="https://..."></label>
+ <button id="make">Draw names</button>
+ <p class="err" id="oerr" hidden></p>
+ <div class="stack" id="list"></div>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id),KEY="santa-draw";
+const store={get(){try{return decode(localStorage.getItem(KEY)||"")}catch(e){return null}},set(v){try{localStorage.setItem(KEY,encode(v))}catch(e){}}};
+const rnd=n=>{const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]%n};
+// codes are scrambled so nobody reads a name by glancing at them
+const mix=b=>b.map((x,i)=>x^((i*73+41)&255));
+const sum=b=>b.reduce((s,x)=>(s*31+x)%65521,7).toString(36);
+function encode(o){const b=mix(new TextEncoder().encode(JSON.stringify(o)));return "SS-"+btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=/g,"")+"."+sum(b)}
+function decode(text){const m=text.match(/SS-([A-Za-z0-9_-]+)\.([a-z0-9]+)/);if(!m)return null;try{const b=Uint8Array.from(atob(m[1].replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));if(sum(b)!==m[2])return null;return JSON.parse(new TextDecoder().decode(mix(b)))}catch(e){return null}}
+// one big loop: nobody draws themselves, nobody is drawn twice
+function draw(n){const o=[...Array(n).keys()];for(let i=n-1;i>0;i--){const j=rnd(i+1);[o[i],o[j]]=[o[j],o[i]]}const r=[];o.forEach((p,i)=>r[p]=o[(i+1)%n]);return r}
+
+function tab(o){$("org").hidden=!o;$("play").hidden=o;$("tabO").setAttribute("aria-pressed",o);$("tabP").setAttribute("aria-pressed",!o)}
+$("tabP").onclick=()=>tab(false);$("tabO").onclick=()=>tab(true);
+
+let cur,angle=0,items=[];
+const cv=$("cv"),cx=cv.getContext("2d"),COL=["#b8233b","#17664a","#f2c14e","#2d5f8a"];
+function paint(){const n=items.length,s=2*Math.PI/n;cx.clearRect(0,0,720,720);cx.save();cx.translate(360,360);cx.rotate(angle);
+ items.forEach((t,i)=>{let c=i%4;if(i===n-1&&c===0)c=1;cx.beginPath();cx.moveTo(0,0);cx.arc(0,0,350,i*s,(i+1)*s);cx.fillStyle=COL[c];cx.fill();cx.strokeStyle="#fff";cx.lineWidth=3;cx.stroke();
+  cx.save();cx.rotate((i+.5)*s);cx.fillStyle=c===2?"#142a22":"#fff";cx.font="700 "+Math.max(16,Math.min(34,480/n))+"px sans-serif";cx.textAlign="right";cx.textBaseline="middle";cx.fillText(t.length>16?t.slice(0,15)+"…":t,325,0);cx.restore()});
+ cx.beginPath();cx.arc(0,0,40,0,7);cx.fillStyle="#fff";cx.fill();cx.restore()}
+
+$("open").onclick=()=>{const d=decode($("code").value.replace(/\s+(?=[A-Za-z0-9_\-.]*\.[a-z0-9]+\s*$)/g,""));
+ $("perr").hidden=!!d;if(!d){$("perr").textContent="That code isn't complete. Copy the whole code from your message and paste it again.";return}
+ cur=d;items=d.n.filter((_,i)=>i!==d.g);angle=0;$("hello").textContent="Hi "+d.n[d.g]+"!";$("note").textContent=d.t||"";
+ $("enter").hidden=true;$("game").hidden=false;$("result").hidden=true;$("spin").disabled=false;paint()};
+$("spin").onclick=()=>{$("spin").disabled=true;const d=cur,target=items.indexOf(d.n[d.r]),s=2*Math.PI/items.length;
+ const end=-Math.PI/2-(target+.2+Math.random()*.6)*s+Math.PI*2*7,start=angle,dur=matchMedia("(prefers-reduced-motion:reduce)").matches?1:5000;let t0;
+ requestAnimationFrame(function f(t){if(cur!==d)return;t0??=t;const k=Math.min(1,(t-t0)/dur);angle=start+(end-start)*(1-Math.pow(1-k,4));paint();
+  if(k<1)requestAnimationFrame(f);else{$("who").textContent=d.n[d.r];$("result").hidden=false;$("result").scrollIntoView({block:"nearest",behavior:"smooth"})}})};
+$("back").onclick=()=>{cur=null;$("code").value="";$("game").hidden=true;$("enter").hidden=false};
+
+// chat apps only make a link tappable when it starts with https:// and stands alone
+function pageLink(){const v=$("link").value.trim();return !v?"(link sent separately)":/^https?:\/\//i.test(v)?v:"https://"+v}
+function show(dr){const list=$("list");list.textContent="";if(!dr)return;
+ const h=document.createElement("p");h.textContent="Done. Send each person only their own message. Don't open other people's codes, or you'll spoil the surprise.";list.append(h);
+ dr.names.forEach((name,i)=>{const row=document.createElement("div");row.className="row";const b=document.createElement("b");b.textContent=name;const btn=document.createElement("button");btn.textContent="Copy message";
+  btn.onclick=()=>{const text="🎅 Hi "+name+"! Our Secret Santa draw is ready.\n"+"1. Open this link:\n"+pageLink()+"\n"+"2. Paste your code and spin.\n🔒 This code is only for you. Please don't forward it.\n\n"+encode({d:dr.id,n:dr.names,g:i,r:dr.r[i],t:dr.note});
+   const fail=()=>{let a=row.nextElementSibling;if(!a||a.tagName!=="TEXTAREA"){a=document.createElement("textarea");a.rows=6;a.readOnly=true;row.after(a)}a.value=text;a.select();btn.textContent="Select and copy below"};
+   try{navigator.clipboard.writeText(text).then(()=>btn.textContent="Copied ✓",fail)}catch(e){fail()}};
+  row.append(b,btn);list.append(row)})}
+let armed=false;
+$("make").onclick=()=>{const names=$("names").value.split("\n").map(x=>x.trim()).filter(Boolean);
+ const err=m=>{$("oerr").textContent=m;$("oerr").hidden=!m};
+ if(names.length<3)return err("Add at least 3 names.");
+ if(new Set(names.map(x=>x.toLowerCase())).size!==names.length)return err("Two names are the same. Add a surname or initial to tell them apart.");
+ if(names.length>40)return err("Keep it to 40 names so codes stay easy to send.");
+ if(store.get()&&!armed){armed=true;$("make").textContent="Tap again to replace the old draw";return err("A draw already exists. If you've sent any codes, don't redraw, or names may repeat.")}
+ armed=false;$("make").textContent="Draw names";err("");
+ const dr={id:rnd(1e6),names,r:draw(names.length),note:$("msg").value.trim()};store.set(dr);show(dr)};
+$("link").oninput=()=>{try{localStorage.setItem(KEY+"-link",$("link").value)}catch(e){}};
+if(location.protocol.startsWith("http"))$("link").defaultValue=location.href.split("#")[0];
+const saved=store.get();if(saved){$("names").value=saved.names.join("\n");$("msg").value=saved.note;show(saved)}
+try{$("link").value=localStorage.getItem(KEY+"-link")||$("link").defaultValue}catch(e){}
+tab(false);
+</script>
